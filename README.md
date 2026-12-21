@@ -6,6 +6,9 @@
 
 用于拉取、检查、合并、补传及新增小米运动健康（中国区 `hlth.io.mi.com`）运动记录与 GPS 轨迹的命令行工具包。覆盖完整扫码登录、`MiCloudSigner` 请求签名（RC4 drop-1024 + SHA1）、FDS 预签名上传/下载、AES-128-CBC 加解密以及 `gps.bin` / `record.bin` 二进制编解码。
 
+> [!WARNING]
+> 本项目为**非官方**个人工具，所涉云端接口与二进制格式属于私有实现，**官方随时可能在无任何通知的情况下更改协议、升级校验或触发账号风控**，本项目不保证长期可用。仅限本人真实历史运动数据的备份、排错与技术研究，**严禁用于刷步数、伪造记录、体测/打卡作弊或任何滥用场景**。使用前请务必阅读文末完整的[免责声明与风险警告](#免责声明与风险警告-disclaimer--risk-warning)。
+
 ## 适用场景
 
 - **手表有心率无轨迹 / 手机有轨迹无心率**：跨设备提取 `gps.bin` 重打头部时间戳补传到手表记录，不动原心率明细与训练指标。
@@ -182,16 +185,45 @@ python -m unittest discover -s tests -v
 PYTHONPATH=src python -m unittest discover -s tests -v
 ```
 
-## 安全与使用约定
+## 免责声明与风险警告 (Disclaimer & Risk Warning)
 
-- **勿提交凭据与数据**：`data/`、`session*.json`、`*.png`、`*.token`、`tools/`、`refs/` 均已在 `.gitignore` 中排除。
-- **默认 dry-run**：`upload` 与 `clear-gps` 子命令必须显式传 `--execute` 才会发送写请求。
-- **不自动删除**：本工具不包含自动删除云端运动记录的 CLI 命令；如需清理重复或测试记录，建议在 App 内核对无误后手动删除。
-- **低频单次操作**：请仅用于个人历史数据修复与备份，避免高频请求或批量造假。
+使用、下载、修改或分发本仓库任何代码、脚本与文档，即表示你已充分阅读、理解并同意以下全部条款：
+
+1. **非官方与商标声明**
+   本项目为独立开源工具，与小米集团（Xiaomi Corporation）、小米运动健康（Mi Fitness）及其任何关联方均无任何官方关系、授权、合作或背书。文中提及的所有产品名称、品牌及商标均归其各自权利人所有。
+
+2. **接口随时变更与可用性风险**
+   本工具所涉及的云端接口路径、鉴权流程、签名算法、加密参数及二进制数据结构均为非公开私有协议。官方**随时可能在无任何事前通知的情况下修改、下线接口、调整格式或加强服务端校验**。本项目不承诺长期可用，也不保证兼容未来或全部地区、全部硬件型号及全部客户端版本。
+
+3. **账号风控与数据损坏风险**
+   - 使用非官方客户端访问或写入云端数据可能违反相关平台的服务条款与使用协议。
+   - 写操作存在**数据被覆盖、统计异常、多端同步冲突、接口拒收、账号触发风控、健康数据同步受限乃至账号封禁**等风险。
+   - 即使本工具默认启用 dry-run 且不自动删除记录，任何云端写入均具有潜在不可逆影响；请务必先做好本地备份、优先使用隔离时间戳验证，并自行承担操作后果。
+
+4. **严禁滥用与禁止用途**
+   本项目仅限用于**本人真实运动数据的备份、故障排查（如蓝牙断连补轨迹/合并分段）及个人技术学习研究**。严禁将本项目用于以下任何用途：
+   - 刷步数、批量伪造运动记录或排行榜数据；
+   - 校园体测、体育打卡、企业/活动里程挑战等任何形式的作弊行为；
+   - 保险理赔、商业权益兑换或任何欺诈行为；
+   - 高频请求、接口压测、并发抓取、批量操作或任何影响服务端正常运行的滥用行为；
+   - 未经明确授权访问、修改或删除他人账号数据。
+
+5. **安全与本地操作约定**
+   - **严禁提交或外发凭据**：`data/`、`session*.json`、`*.png`、`*.token`、`tools/`、`refs/` 均已在 `.gitignore` 中排除。
+   - **默认 dry-run**：`upload` 与 `clear-gps` 子命令必须显式传入 `--execute` 才会发送写请求。
+   - **不自动删除记录**：本工具不提供自动删除云端运动记录的 CLI 命令；如需清理重复或测试条目，请在确认无误后于 App 内自行处理。
+
+6. **责任完全豁免（No Warranty / Limitation of Liability）**
+   本软件按“现状（AS IS）”提供，不附带任何明示或默示担保（包括但不限于适销性、特定用途适用性及不侵权担保）。**因使用、误用、滥用、违规操作或二次修改本项目所造成的一切直接、间接、附带或衍生后果**——包括但不限于数据丢失或损坏、账号异常或封禁、平台处罚、学校/雇主/组织追责以及任何民事或行政法律纠纷——**均由使用者本人独立承担全部责任，本项目作者及所有贡献者概不承担任何责任。**
+
+   > **EN:** THIS SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND. ALL ENDPOINTS AND BINARY FORMATS ARE UNOFFICIAL AND MAY CHANGE OR BREAK AT ANY TIME WITHOUT NOTICE. THE AUTHORS AND CONTRIBUTORS SHALL NOT BE LIABLE FOR ANY DATA LOSS, ACCOUNT SUSPENSION, PLATFORM ENFORCEMENT, ABUSE, OR ANY OTHER DIRECT OR INDIRECT DAMAGES ARISING FROM THE USE OR MISUSE OF THIS PROJECT.
+
+7. **合规与联系**
+   若任何权利人或平台方认为本仓库内容存在合规、隐私或侵权问题，请通过 GitHub Issues 联系维护者，核实后将及时配合处理或下线。
 
 ## 参考项目
 
-协议设计与部分测试向量参考了以下 MIT 开源项目：
+协议设计与部分测试向量参考了以下 MIT 开源项目（其原始版权与许可归各自作者所有）：
 
 - [ilyasaftr/better-mi-fitness-sync](https://github.com/ilyasaftr/better-mi-fitness-sync)
 - [Mori-17/huami-health-bridge](https://github.com/Mori-17/huami-health-bridge)
@@ -199,4 +231,4 @@ PYTHONPATH=src python -m unittest discover -s tests -v
 
 ## License
 
-MIT
+本项目采用 **Apache License 2.0** 开源许可（完整条款见 [LICENSE](LICENSE)）。该协议明确包含**不授予商标许可**、**无任何担保（Section 7）**及**责任限制（Section 8）**条款，并与所参考的 MIT 开源项目兼容。
