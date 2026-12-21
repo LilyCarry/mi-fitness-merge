@@ -289,6 +289,35 @@ def _cmd_upload(args: argparse.Namespace) -> None:
             print(f"up_sport_records result: {ok}")
 
 
+def _cmd_clear_gps(args: argparse.Namespace) -> None:
+    target_dir: Path = args.dir
+    summary_path = target_dir / "summary.json"
+    if not summary_path.is_file():
+        raise FileNotFoundError(f"summary.json not found in {target_dir}")
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    v = _parse_val(summary)
+    sid = str(summary["sid"])
+    time_sec = int(summary["time"])
+    tz_15 = extract_tz_in_15min(summary, v)
+    proto = int(v["proto_type"])
+    suffix = FdsKeys.suffix_for_sport_file(sid, time_sec, tz_15, proto, FILE_TYPE_GPS)
+
+    print("=== Clear GPS Plan ===")
+    print(f"Target sid={sid} time={time_sec} tz15={tz_15} proto={proto} key={summary.get('key')}")
+    print(f"  1. Overwrite fileType=2 (GPS) with encrypted 0-byte payload suffix={suffix}")
+    print("  2. Leave summary.json and record.bin untouched")
+
+    if not args.execute:
+        print("\nDRY RUN only. Re-run with --execute to actually clear cloud GPS.")
+        return
+
+    session = MiSession.load(args.session)
+    with MiHealthClient(session) as client:
+        meta = client.upload_sport_file(sid, time_sec, tz_15, proto, FILE_TYPE_GPS, b"")
+        print(f"Cleared gps.bin -> {meta.obj_name}")
+        print("Note: If Mi Fitness App already cached this GPS file locally, clear App cache or re-login to refresh.")
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="mifit", description="Mi Fitness segment merge toolkit")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -348,6 +377,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     pu.add_argument("--execute", action="store_true", help="Actually send write requests")
     pu.set_defaults(func=_cmd_upload)
+
+    pc = sub.add_parser(
+        "clear-gps",
+        help="Clear only the cloud gps.bin (fileType=2) by overwriting with 0 bytes (defaults to --dry-run)",
+    )
+    pc.add_argument("dir", type=Path, help="Segment dir containing summary.json")
+    pc.add_argument("--session", type=Path, default=DEFAULT_SESSION)
+    pc.add_argument("--execute", action="store_true", help="Actually overwrite cloud GPS with empty payload")
+    pc.set_defaults(func=_cmd_clear_gps)
 
     return p
 

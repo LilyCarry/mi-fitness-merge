@@ -152,7 +152,7 @@ Note on units in observed summary JSON payloads: `avg_speed` and `max_speed` are
 1. Upload FDS binary objects (`fileType=0` `RECORD`, `fileType=2` `GPS`, optionally `fileType=3` `RECOVER_RATE`) via `gen_upload_url` -> presigned `PUT`.
 2. Upload sport summary via `POST /app/v1/data/up_sport_records`.
 
-> **Live verification note (CN `hlth.io.mi.com`):** `gen_upload_url` + AES-128-CBC presigned `PUT` for `fileType=2` (`GPS`), cloud read-back byte equality, and clearing an uploaded FDS object via 0-byte encrypted overwrite have all been verified end-to-end. `up_sport_records` is implemented per the wire schema above and pending a live new-record test.
+> **Live verification note (CN `hlth.io.mi.com`):** Both the GPS-only FDS backfill (`fileType=2` PUT, cloud read-back, and 0-byte encrypted overwrite clearing) and the full 3-step new-workout creation flow (`fileType=0` `RECORD` + `fileType=2` `GPS` + `POST /app/v1/data/up_sport_records`), including cloud read-back and Mi Fitness App rendering (workout list, GPS map, HR/cadence/pace charts, and summary stats), have been verified end-to-end.
 
 ---
 
