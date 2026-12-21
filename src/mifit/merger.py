@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Carry
 """Merge split Mi Fitness workout segments (summary JSON + RECORD + GPS)."""
 
 from __future__ import annotations
@@ -321,6 +323,24 @@ def merge_record_binaries(
     }
 
 
+def _has_anti_cheat_flags(record_json: dict[str, Any]) -> bool:
+    raw = record_json.get("cheat_info")
+    if not raw:
+        return False
+    obj: Any = raw
+    if isinstance(raw, str):
+        if not raw.strip():
+            return False
+        try:
+            obj = json.loads(raw)
+        except ValueError:
+            return True
+    if isinstance(obj, dict):
+        items = obj.get("items")
+        return isinstance(items, list) and len(items) > 0
+    return False
+
+
 def merge_workouts(
     segments: list[WorkoutSegmentInput],
     *,
@@ -331,6 +351,10 @@ def merge_workouts(
         raise ValueError("Need at least 2 workout segments to merge")
 
     ordered = sorted(segments, key=lambda s: s.start_time)
+    if any(_has_anti_cheat_flags(s.record_json) for s in ordered):
+        raise ValueError(
+            "Refusing to merge segments carrying server anti-cheat flags in cheat_info"
+        )
     values = [s._parsed_value() for s in ordered]
     sids = {str(s.record_json.get("sid") or "") for s in ordered}
     if len(sids) != 1:

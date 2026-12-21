@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Carry
 """Xiaomi Account QR-code login & session persistence (CN region hlth.io.mi.com).
 
 Never logs or prints passToken, ssecurity, or serviceToken.
@@ -7,9 +9,11 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import secrets
+import tempfile
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Callable
 from urllib.parse import urlparse
@@ -22,11 +26,13 @@ QR_URL_PATH = "/longPolling/loginUrl"
 HEALTH_SID = "miothealth"
 HEALTH_STS_CALLBACK = "https://sts-hlth.io.mi.com/healthapp/sts"
 ALLOWED_SUFFIXES = ("xiaomi.com", "io.mi.com")
-AUTH_KEY = "rwelJuWBFJxmbMKD"
+ALLOWED_REGIONS = frozenset({"", "cn", "de", "i2", "ru", "sg", "us"})
 
-# Server issues hlth.io.mi.com-compatible ssecurity based on this UA family.
-DEFAULT_USER_AGENT = (
-    "Dalvik/2.1.0 (Linux; U; Android 14; Xiaomi) APP/xiaomi.wearable APPV/3.62.0"
+# Interoperability defaults (overridable via environment variables).
+AUTH_KEY = os.environ.get("MIFIT_AUTH_KEY", "rwelJuWBFJxmbMKD")
+DEFAULT_USER_AGENT = os.environ.get(
+    "MIFIT_USER_AGENT",
+    "Dalvik/2.1.0 (Linux; U; Android 14; Xiaomi) APP/xiaomi.wearable APPV/3.62.0",
 )
 
 
@@ -90,8 +96,16 @@ class MiSession:
     user_agent: str = DEFAULT_USER_AGENT
     updated_at: int = 0
 
+    def __post_init__(self) -> None:
+        r = (self.region or "cn").strip().lower()
+        if r not in ALLOWED_REGIONS:
+            raise AuthError(f"Unsupported or invalid region: {self.region!r}")
+        self.region = r or "cn"
+
     def health_host(self) -> str:
-        r = (self.region or "cn").lower()
+        r = (self.region or "cn").strip().lower()
+        if r not in ALLOWED_REGIONS:
+            raise AuthError(f"Unsupported or invalid region: {self.region!r}")
         if r in ("", "cn"):
             return "hlth.io.mi.com"
         return f"{r}.hlth.io.mi.com"
@@ -107,16 +121,35 @@ class MiSession:
         ]
         return "; ".join(parts)
 
-    def save(self, path: Path) -> None:
+    def save(self, path: Path, *, include_pass_token: bool = False) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(asdict(self), ensure_ascii=False, indent=2), encoding="utf-8")
+        data = asdict(self)
+        if not include_pass_token:
+            data["pass_token"] = ""
+        payload = json.dumps(data, ensure_ascii=False, indent=2)
+        fd, tmp_name = tempfile.mkstemp(prefix=".session_", suffix=".tmp", dir=str(path.parent))
+        tmp_path = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(payload)
+            if os.name != "nt":
+                os.chmod(tmp_path, 0o600)
+            os.replace(tmp_path, path)
+        except Exception:
+            if tmp_path.exists():
+                tmp_path.unlink(missing_ok=True)
+            raise
 
     @classmethod
     def load(cls, path: Path) -> "MiSession":
         if not path.is_file():
             raise AuthError(f"Session file not found: {path}")
         raw = json.loads(path.read_text(encoding="utf-8"))
-        return cls(**raw)
+        if not isinstance(raw, dict):
+            raise AuthError("Session file must contain a JSON object")
+        allowed_keys = {f.name for f in fields(cls)}
+        filtered = {k: v for k, v in raw.items() if k in allowed_keys}
+        return cls(**filtered)
 
 
 def exchange_pass_token(

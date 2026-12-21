@@ -5,10 +5,11 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "mi-fitness-merge"
 version = "0.1.0"
-description = "Toolkit for inspecting, merging, patching GPS, and uploading Xiaomi Mi Fitness (CN) workout records."
+description = "Unofficial toolkit for inspecting, merging, patching GPS, and uploading Xiaomi Mi Fitness (CN) workout records."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "Apache-2.0" }
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 authors = [{ name = "Carry" }]
 dependencies = [
     "httpx>=0.27",

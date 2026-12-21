@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Carry
 """Mi Cloud request signing, SkippedRC4, FDS key derivation, and AES-128-CBC."""
 
 from __future__ import annotations
@@ -80,10 +82,6 @@ def compute_signed_nonce(ssecurity_b64: str, nonce_b64: str) -> str:
 def _rc4_with_signed_nonce(signed_nonce_b64: str, payload: bytes) -> bytes:
     key = base64.b64decode(signed_nonce_b64)
     return SkippedRC4(key).process(payload)
-
-
-def hash_password(password: str) -> str:
-    return hashlib.md5(password.encode("utf-8")).hexdigest().upper()
 
 
 @dataclass(frozen=True)

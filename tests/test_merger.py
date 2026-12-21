@@ -185,6 +185,21 @@ class MergerTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             merge_workouts([s1, s2])
 
+    def test_rejects_anti_cheat_flagged_segment(self) -> None:
+        s1 = WorkoutSegmentInput(
+            record_json={
+                "sid": "a",
+                "time": 100,
+                "cheat_info": json.dumps({"v": "1", "items": [{"id": 210, "score": 0.8}]}),
+                "value": '{"proto_type":22}',
+            }
+        )
+        s2 = WorkoutSegmentInput(
+            record_json={"sid": "a", "time": 200, "value": '{"proto_type":22}'}
+        )
+        with self.assertRaises(ValueError):
+            merge_workouts([s1, s2])
+
 
 if __name__ == "__main__":
     unittest.main()

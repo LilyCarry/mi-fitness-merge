@@ -13,7 +13,6 @@ from mifit.crypto import (
     SkippedRC4,
     compute_signed_nonce,
     generate_nonce,
-    hash_password,
 )
 
 
@@ -24,7 +23,6 @@ class CryptoParityTest(unittest.TestCase):
     expected_rc4 = "/qsdcUhDyVUee+M="
     expected_sha1 = "SYg7NOWg9IIk3WIw9HHp3Bvb6vU="
     expected_sha256 = "nf5vFdGrc6+Jhzk5T9Iv1yoD2wGDRYLyS7Lhxmx6rq4="
-    expected_md5_hex = "5F4DCC3B5AA765D61D8327DEB882CF99"
 
     def test_signed_nonce_matches_go_output(self) -> None:
         self.assertEqual(
@@ -48,9 +46,6 @@ class CryptoParityTest(unittest.TestCase):
             self.expected_sha256,
             base64.b64encode(hashlib.sha256(b"test input").digest()).decode("ascii"),
         )
-
-    def test_md5_hex_matches_go_output(self) -> None:
-        self.assertEqual(self.expected_md5_hex, hash_password("password"))
 
     def test_encrypt_then_decrypt_is_identity(self) -> None:
         plaintext = '{"key":"heart_rate","limit":50}'

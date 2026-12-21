@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Carry
 """CLI for Mi Fitness workout segment inspection, local merging, and gated upload."""
 
 from __future__ import annotations
@@ -6,6 +8,7 @@ import argparse
 import json
 import shutil
 import struct
+import sys
 from datetime import date, datetime, time as dtime, timezone, timedelta
 from pathlib import Path
 from typing import Any
@@ -20,7 +23,7 @@ from .auth import (
     poll_qr_login,
     start_qr_login,
 )
-from .client import MiHealthClient
+from .client import MiApiError, MiHealthClient
 from .crypto import FILE_TYPE_GPS, FILE_TYPE_RECORD, FdsKeys
 from .gps_binary import encode_gps, parse_header as parse_gps_header, parse_points as parse_gps_points
 from .merger import WorkoutSegmentInput, extract_tz_in_15min, merge_workouts
@@ -45,36 +48,58 @@ def _parse_val(rec: dict[str, Any]) -> dict[str, Any]:
     return {}
 
 
-def _cmd_login(args: argparse.Namespace) -> None:
-    with httpx.Client(
-        timeout=httpx.Timeout(connect=10.0, read=45.0, write=10.0, pool=10.0),
-        follow_redirects=False,
-        headers={"User-Agent": DEFAULT_USER_AGENT},
-    ) as client:
-        qr = start_qr_login(client=client)
-        print(f"Login URL: {qr['login_url']}", flush=True)
-        print(qr["tips"], flush=True)
-        try:
-            import qrcode
+def _confirm_cloud_write(skip_prompt: bool) -> bool:
+    print(
+        "[WARNING] Unofficial cloud write to hlth.io.mi.com — proceed at your own risk.",
+        flush=True,
+    )
+    if skip_prompt:
+        return True
+    answer = input("Type 'yes' to confirm cloud write: ").strip().lower()
+    return answer == "yes"
 
-            img = qrcode.make(qr["login_url"])
-            out_png = args.qr_out
-            out_png.parent.mkdir(parents=True, exist_ok=True)
-            img.save(out_png)
-            print(f"QR image saved to: {out_png}", flush=True)
-        except Exception:
-            pass
-        print("Waiting for scan confirmation...", flush=True)
-        qr_res = poll_qr_login(
-            qr["lp"],
-            device_id=qr["device_id"],
-            client=client,
-            timeout_sec=args.timeout,
-            on_poll_event=lambda msg: print(f"[qr] {msg}", flush=True),
+
+def _cmd_login(args: argparse.Namespace) -> None:
+    out_png: Path = args.qr_out
+    qr_created = False
+    try:
+        with httpx.Client(
+            timeout=httpx.Timeout(connect=10.0, read=45.0, write=10.0, pool=10.0),
+            follow_redirects=False,
+            headers={"User-Agent": DEFAULT_USER_AGENT},
+        ) as client:
+            qr = start_qr_login(client=client)
+            if args.show_url:
+                print(f"Login URL: {qr['login_url']}", flush=True)
+            print(qr["tips"], flush=True)
+            try:
+                import qrcode
+
+                img = qrcode.make(qr["login_url"])
+                out_png.parent.mkdir(parents=True, exist_ok=True)
+                img.save(out_png)
+                qr_created = True
+                print(f"QR image saved to: {out_png}", flush=True)
+            except Exception:
+                pass
+            print("Waiting for scan confirmation...", flush=True)
+            qr_res = poll_qr_login(
+                qr["lp"],
+                device_id=qr["device_id"],
+                client=client,
+                timeout_sec=args.timeout,
+                on_poll_event=lambda msg: print(f"[qr] {msg}", flush=True),
+            )
+        session = complete_qr_login(qr_res, region=args.region)
+        session.save(args.session, include_pass_token=args.save_pass_token)
+        token_note = "with pass_token" if args.save_pass_token else "without pass_token"
+        print(
+            f"Session saved to {args.session} ({token_note}) for user {mask_id(session.user_id)} (region={session.region})",
+            flush=True,
         )
-    session = complete_qr_login(qr_res, region=args.region)
-    session.save(args.session)
-    print(f"Session saved to {args.session} for user {mask_id(session.user_id)} (region={session.region})", flush=True)
+    finally:
+        if qr_created and not args.keep_qr and out_png.is_file():
+            out_png.unlink(missing_ok=True)
 
 
 def _cmd_list(args: argparse.Namespace) -> None:
@@ -101,6 +126,7 @@ def _cmd_pull(args: argparse.Namespace) -> None:
     out_dir: Path = args.out
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    errors = 0
     with MiHealthClient(session) as client:
         recs = client.get_sport_records_by_time(start_ts, end_ts)
         selected = [
@@ -125,8 +151,17 @@ def _cmd_pull(args: argparse.Namespace) -> None:
                     blob = client.download_sport_file(sid, t, tz_15, proto, ft)
                     (seg_dir / label).write_bytes(blob)
                     print(f"  {seg_dir.name}/{label}: {len(blob)} bytes")
+                except MiApiError as exc:
+                    if str(exc.code) in ("BAD_RESP", "NOT_FOUND", "EMPTY"):
+                        print(f"  {seg_dir.name}/{label}: missing/empty ({exc})")
+                    else:
+                        errors += 1
+                        print(f"  {seg_dir.name}/{label}: ERROR ({exc})", file=sys.stderr)
                 except Exception as exc:
-                    print(f"  {seg_dir.name}/{label}: skipped ({exc})")
+                    errors += 1
+                    print(f"  {seg_dir.name}/{label}: ERROR ({exc})", file=sys.stderr)
+    if errors:
+        raise SystemExit(1)
 
 
 def _cmd_inspect(args: argparse.Namespace) -> None:
@@ -137,9 +172,12 @@ def _cmd_inspect(args: argparse.Namespace) -> None:
     gps_path = seg_dir / "gps.bin"
     if gps_path.is_file():
         data = gps_path.read_bytes()
-        hdr = parse_gps_header(data)
-        pts = parse_gps_points(data, enforce_time_window=False)
-        print(f"GPS: bytes={len(data)} header={hdr} points={len(pts)}")
+        if not data:
+            print("GPS: empty (0 bytes, cleared)")
+        else:
+            hdr = parse_gps_header(data)
+            pts = parse_gps_points(data, enforce_time_window=False)
+            print(f"GPS: bytes={len(data)} header={hdr} points={len(pts)}")
     rec_path = seg_dir / "record.bin"
     if rec_path.is_file():
         data = rec_path.read_bytes()
@@ -201,6 +239,15 @@ def _cmd_patch_gps(args: argparse.Namespace) -> None:
     pts = parse_gps_points(orig_gps, enforce_time_window=False)
     if not pts:
         raise ValueError("Source gps.bin contains 0 GPS points")
+
+    target_end = int(v.get("end_time") or (target_time + int(v.get("duration") or 0)))
+    gps_start, gps_end = pts[0].time_sec, pts[-1].time_sec
+    overlaps = not (gps_end < target_time - 60 or gps_start > target_end + 60)
+    if not overlaps and not args.force_time_mismatch:
+        raise ValueError(
+            f"Source GPS time range ({gps_start}..{gps_end}) does not overlap target workout "
+            f"({target_time}..{target_end}). Pass --force-time-mismatch to override."
+        )
 
     patched_gps = encode_gps(
         pts,
@@ -281,6 +328,39 @@ def _cmd_upload(args: argparse.Namespace) -> None:
 
     session = MiSession.load(args.session)
     with MiHealthClient(session) as client:
+        # Overwrite guard: probe cloud before issuing any write requests.
+        if args.gps_only:
+            try:
+                existing_gps = client.download_sport_gps(sid, time_sec, tz_15, proto)
+            except MiApiError as exc:
+                if str(exc.code) in ("BAD_RESP", "NOT_FOUND", "EMPTY"):
+                    existing_gps = b""
+                else:
+                    raise
+            if existing_gps and not args.allow_overwrite:
+                raise SystemExit(
+                    f"Aborted: cloud gps.bin already exists ({len(existing_gps)} bytes). "
+                    "Pass --allow-overwrite to replace it."
+                )
+        else:
+            existing_recs = client.get_sport_records_by_time(time_sec, time_sec)
+            key = str(summary.get("key") or "")
+            conflict = any(
+                str(r.get("sid") or "") == sid
+                and str(r.get("key") or "") == key
+                and int(r.get("time") or 0) == time_sec
+                for r in existing_recs
+            )
+            if conflict and not args.allow_overwrite:
+                raise SystemExit(
+                    f"Aborted: cloud sport record already exists for sid={sid} key={key} time={time_sec}. "
+                    "Pass --allow-overwrite to replace it."
+                )
+
+        if not _confirm_cloud_write(args.yes):
+            print("Aborted by user.")
+            return
+
         for name, ft, blob in uploads:
             meta = client.upload_sport_file(sid, time_sec, tz_15, proto, ft, blob)
             print(f"Uploaded {name} -> {meta.obj_name}")
@@ -311,6 +391,11 @@ def _cmd_clear_gps(args: argparse.Namespace) -> None:
         print("\nDRY RUN only. Re-run with --execute to actually clear cloud GPS.")
         return
 
+    print("Reminder: Ensure you have a local backup of gps.bin before clearing cloud data.")
+    if not _confirm_cloud_write(args.yes):
+        print("Aborted by user.")
+        return
+
     session = MiSession.load(args.session)
     with MiHealthClient(session) as client:
         meta = client.upload_sport_file(sid, time_sec, tz_15, proto, FILE_TYPE_GPS, b"")
@@ -325,6 +410,13 @@ def build_parser() -> argparse.ArgumentParser:
     pl = sub.add_parser("login", help="QR login to Mi Account (CN)")
     pl.add_argument("--session", type=Path, default=DEFAULT_SESSION)
     pl.add_argument("--qr-out", type=Path, default=Path("data/login_qr.png"))
+    pl.add_argument("--keep-qr", action="store_true", help="Keep temporary QR PNG after login")
+    pl.add_argument("--show-url", action="store_true", help="Print raw QR login URL to stdout")
+    pl.add_argument(
+        "--save-pass-token",
+        action="store_true",
+        help="Persist high-privilege pass_token to session file (omitted by default)",
+    )
     pl.add_argument("--region", default="cn")
     pl.add_argument("--timeout", type=int, default=180)
     pl.set_defaults(func=_cmd_login)
@@ -365,6 +457,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Source gps.bin path or segment dir containing gps.bin",
     )
     pg.add_argument("--out", type=Path, default=Path("data/patched_gps"))
+    pg.add_argument(
+        "--force-time-mismatch",
+        action="store_true",
+        help="Allow patching GPS whose timestamps do not overlap target workout window",
+    )
     pg.set_defaults(func=_cmd_patch_gps)
 
     pu = sub.add_parser("upload", help="Upload a merged workout (defaults to --dry-run)")
@@ -375,6 +472,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Upload only gps.bin (fileType=2) to FDS without touching record.bin or summary JSON",
     )
+    pu.add_argument(
+        "--allow-overwrite",
+        action="store_true",
+        help="Allow replacing an existing cloud workout record or non-empty gps.bin",
+    )
+    pu.add_argument("--yes", action="store_true", help="Skip interactive confirmation prompt")
     pu.add_argument("--execute", action="store_true", help="Actually send write requests")
     pu.set_defaults(func=_cmd_upload)
 
@@ -384,6 +487,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     pc.add_argument("dir", type=Path, help="Segment dir containing summary.json")
     pc.add_argument("--session", type=Path, default=DEFAULT_SESSION)
+    pc.add_argument("--yes", action="store_true", help="Skip interactive confirmation prompt")
     pc.add_argument("--execute", action="store_true", help="Actually overwrite cloud GPS with empty payload")
     pc.set_defaults(func=_cmd_clear_gps)
 

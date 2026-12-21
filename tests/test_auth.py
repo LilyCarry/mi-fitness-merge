@@ -3,6 +3,7 @@
 import base64
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -11,7 +12,7 @@ import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from mifit.auth import QrLoginResult, complete_qr_login, poll_qr_login
+from mifit.auth import AuthError, MiSession, QrLoginResult, complete_qr_login, poll_qr_login
 
 LP_URL = "https://c3.lp.account.xiaomi.com/lp/s?ticket=test"
 
@@ -160,6 +161,40 @@ class QrAuthTest(unittest.TestCase):
     def test_complete_qr_rejects_empty_result(self) -> None:
         with self.assertRaises(RuntimeError):
             complete_qr_login(QrLoginResult(user_id="1"))
+
+    def test_session_region_validation_and_persistence(self) -> None:
+        with self.assertRaises(AuthError):
+            MiSession(
+                user_id="1",
+                pass_token="SECRET_PT",
+                ssecurity_b64="AAAA",
+                service_token="SECRET_ST",
+                region="evil.example#",
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "session.json"
+            s = MiSession(
+                user_id="1",
+                pass_token="SECRET_PT",
+                ssecurity_b64="AAAA",
+                service_token="SECRET_ST",
+                region="cn",
+            )
+            s.save(p)
+            loaded = MiSession.load(p)
+            self.assertEqual("", loaded.pass_token)
+            self.assertEqual("hlth.io.mi.com", loaded.health_host())
+
+            s.save(p, include_pass_token=True)
+            loaded_full = MiSession.load(p)
+            self.assertEqual("SECRET_PT", loaded_full.pass_token)
+
+            raw = json.loads(p.read_text(encoding="utf-8"))
+            raw["unknown_future_field"] = 123
+            p.write_text(json.dumps(raw), encoding="utf-8")
+            loaded_tolerated = MiSession.load(p)
+            self.assertEqual("1", loaded_tolerated.user_id)
 
 
 if __name__ == "__main__":

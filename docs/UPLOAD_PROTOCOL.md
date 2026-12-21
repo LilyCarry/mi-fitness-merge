@@ -16,7 +16,7 @@ Gateway (CN): `https://hlth.io.mi.com`
 | Request FDS download presigned URL | `POST` | `/healthapp/service/gen_download_url` | `/service/gen_download_url` |
 | List sport records by time | `POST` | `/app/v1/data/get_sport_records_by_time` | `/app/v1/data/get_sport_records_by_time` |
 | Upload / upsert sport summary | `POST` | `/app/v1/data/up_sport_records` | `/app/v1/data/up_sport_records` |
-| Delete sport summary (optional) | `POST` | `/app/v1/data/delete_sport_records` | `/app/v1/data/delete_sport_records` |
+| Delete sport summary | `POST` | *(server endpoint exists; intentionally omitted and unimplemented)* | — |
 | Upload raw daily fitness stream | `POST` | `/app/v1/data/up_fitness_data` | `/app/v1/data/up_fitness_data` |
 | Upload daily aggregated summary | `POST` | `/app/v1/data/up_aggregated_fitness_data` | `/app/v1/data/up_aggregated_fitness_data` |
 
@@ -25,7 +25,6 @@ Gateway (CN): `https://hlth.io.mi.com`
 - `POST /healthkit/v1/sportDetail/genUploadUrl` — body: `{"sourceId": sid, "items": [...], "originType": 1}`
 - `POST /healthkit/v1/sportDetail/genDownloadUrl`
 - `POST /healthkit/v1/sportRecords/update` — body: `{"originType": 1, "phoneId": phone_id, "sportPoints": [...]}`
-- `POST /healthkit/v1/sportRecords/delete` — body: `{"phoneId": phone_id, "sportRecordKeys": [...], "originType": 1}`
 
 Note: key material uses 10 bytes LE (`int64(timeMs) + tzIn15Min + dataTypeByte`) when `len(str(timestamp)) >= 13`, and 6 bytes LE (`int32(timeSec) + tzIn15Min + dataTypeByte`) for second-resolution classic timestamps.
 
@@ -116,26 +115,13 @@ Response (`result` map keyed by `serverKey = f"{suffix}_{timestamp}"`):
 ```
 Response: `{"code": 0, "result": {"result": true}}`.
 
-Optional field: `"cheat_info"`, omit when absent.
+Optional field: `"cheat_info"`. **Do not** fabricate, alter, or strip server-issued `"cheat_info"` fields to conceal anti-cheat flags.
 
 Note on units in observed summary JSON payloads: `avg_speed` and `max_speed` are stored in **km/h** (not m/s), `distance` in meters, `duration` in seconds, and `avg_pace`/`max_pace`/`min_pace` in seconds per kilometer.
 
-### 3.2 `POST /app/v1/data/delete_sport_records`
+### 3.2 Cloud Delete Endpoints
 
-> **Safety:** Documented for reference only. Never invoke automatically.
-
-```json
-{
-  "phone_id": "<device_id>",
-  "keys": [
-    {
-      "sid": "<device_sid>",
-      "key": "<sport_key>",
-      "time": 1784279686
-    }
-  ]
-}
-```
+Cloud delete endpoints exist on the server but are **intentionally omitted** and not implemented by this toolkit. Remove unwanted or duplicate records directly inside the official mobile application after verifying your data.
 
 ---
 
@@ -193,5 +179,5 @@ Matches `better-mi-fitness-sync`'s `SportRecordFormats.kt`:
 2. **List & Pull (read-only)** -> download target segment summaries + raw decrypted `RECORD` (`fileType=0`) and `GPS` (`fileType=2`) blobs into `data/segments/<id>/`.
 3. **Inspect & Roundtrip Check** -> decode each segment's binary blobs, verify decoded HR/pace/distance/GPS match the cloud summary, and verify re-encoding matches cleanly.
 4. **Merge (local only)** -> stitch segments in chronological order, preserve real Bluetooth-disconnect gaps as separate `RECORD` segments (never fabricate fake telemetry), deduplicate overlapping GPS timestamps, recompute summary stats, and output a human-readable diff report.
-5. **Dry-run Upload -> Test Upload** -> inspect `upload --dry-run` output, then upload non-destructively (new start timestamp OR secondary account first) using `--execute`.
+5. **Dry-run Upload -> Test Upload** -> inspect `upload --dry-run` output, then upload non-destructively (using an isolated timestamp after backing up existing data) with `--execute`.
 6. **Verify in Mi Fitness App** -> confirm route map, HR/pace charts, total distance, and duration render correctly before ever considering deleting old fragments.

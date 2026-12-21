@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Carry
 """Sport RECORD binary (fileType = 0) exact layout parser and lossless encoder.
 
 Implements the multi-segment binary wire layout cross-checked against

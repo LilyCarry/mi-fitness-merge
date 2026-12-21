@@ -1,11 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Carry
 """Mi Fitness CN cloud HTTP client (read-only + explicitly gated write methods)."""
 
 from __future__ import annotations
 
 import json
+import time
+import warnings
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 
 import httpx
 
@@ -93,12 +97,17 @@ class MiHealthClient:
             },
         )
         if resp.status_code != 200:
-            raise MiApiError(resp.status_code, f"HTTP {resp.status_code} on {path}")
+            hint = ""
+            if resp.status_code in (401, 403):
+                hint = " (check session expiry and local system clock / NTP)"
+            raise MiApiError(resp.status_code, f"HTTP {resp.status_code} on {path}{hint}")
         raw = MiCloudSigner.decrypt_response(enc.signed_nonce, resp.text.strip())
         data = json.loads(raw.decode("utf-8"))
         code = data.get("code")
         if code not in (None, 0, "0"):
             msg = str(data.get("message") or data.get("msg") or data.get("desc") or "API error")
+            if "sign" in msg.lower() or "auth" in msg.lower() or str(code) in ("401", "403"):
+                msg += " (check session expiry and local system clock / NTP)"
             raise MiApiError(code, msg)
         return data
 
@@ -115,7 +124,8 @@ class MiHealthClient:
         records: list[dict[str, Any]] = []
         next_key: str | None = None
         seen: set[str] = set()
-        for _ in range(max_pages):
+        truncated = False
+        for page_idx in range(max_pages):
             payload: dict[str, Any] = {
                 "start_time": int(start_time),
                 "end_time": int(end_time),
@@ -138,6 +148,14 @@ class MiHealthClient:
                 raise MiApiError("LOOP", "Repeated next_key cursor detected")
             seen.add(cand_s)
             next_key = cand_s
+            if page_idx == max_pages - 1:
+                truncated = True
+        if truncated:
+            warnings.warn(
+                f"get_sport_records_by_time hit max_pages={max_pages}; results may be truncated",
+                RuntimeWarning,
+                stacklevel=2,
+            )
         return records
 
     def gen_download_url(self, sid: str, time_sec: int, suffix: str) -> PresignedFdsMeta:
@@ -237,18 +255,28 @@ class MiHealthClient:
         result = res.get("result")
         if not isinstance(result, dict):
             raise MiApiError("BAD_RESP", f"{label}: missing result dict")
-        entry = result.get(server_key) or (next(iter(result.values()), None) if result else None)
+        entry = result.get(server_key)
         if not isinstance(entry, dict):
             raise MiApiError("NOT_FOUND", f"{label}: no entry for {server_key}")
         url = entry.get("url")
         obj_key = entry.get("obj_key")
         if not url or not obj_key:
             raise MiApiError("BAD_RESP", f"{label}: missing url or obj_key")
+        url_s = str(url)
+        parsed = urlparse(url_s)
+        if parsed.scheme != "https" or not parsed.hostname:
+            raise MiApiError("BAD_URL", f"{label}: presigned URL must use https")
+        method = str(entry.get("method") or "PUT").upper()
+        if method not in ("GET", "PUT"):
+            raise MiApiError("BAD_METHOD", f"{label}: unsupported presigned HTTP method {method!r}")
+        expires_time = entry.get("expires_time")
+        if expires_time is not None and int(expires_time) < int(time.time()):
+            raise MiApiError("EXPIRED", f"{label}: presigned URL already expired")
         return PresignedFdsMeta(
-            url=str(url),
+            url=url_s,
             obj_name=str(entry.get("obj_name") or ""),
             obj_key=str(obj_key),
-            method=str(entry.get("method") or "PUT"),
-            expires_time=entry.get("expires_time"),
+            method=method,
+            expires_time=expires_time,
             server_key=server_key,
         )

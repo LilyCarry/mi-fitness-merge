@@ -93,6 +93,53 @@ class CliOfflineTest(unittest.TestCase):
             self.assertIn("DRY RUN only", clear_out)
             self.assertIn("dev_watch_01", clear_out)
 
+            # Empty 0-byte gps.bin should inspect cleanly
+            (out_dir / "gps.bin").write_bytes(b"")
+            buf_inspect = io.StringIO()
+            with redirect_stdout(buf_inspect):
+                main(["inspect", str(out_dir)])
+            self.assertIn("GPS: empty (0 bytes, cleared)", buf_inspect.getvalue())
+
+            # Non-overlapping GPS timestamps should fail unless --force-time-mismatch
+            old_dir = root / "old_phone"
+            old_dir.mkdir()
+            old_pts = [
+                GpsPoint(
+                    time_sec=watch_ts - 86_400 + i,
+                    longitude=113.50,
+                    latitude=34.70,
+                    accuracy=4.0,
+                    speed_mps=3.2,
+                    gps_source=2,
+                )
+                for i in range(5)
+            ]
+            old_gps = encode_gps(
+                old_pts,
+                time_sec=watch_ts - 86_400,
+                tz_in_15min=32,
+                sport_type=22,
+                version=2,
+                data_valid=b"\xfc",
+            )
+            (old_dir / "gps.bin").write_bytes(old_gps)
+            with self.assertRaises(ValueError):
+                main(["patch-gps", str(watch_dir), "--gps-from", str(old_dir), "--out", str(root / "bad_out")])
+            buf_force = io.StringIO()
+            with redirect_stdout(buf_force):
+                main(
+                    [
+                        "patch-gps",
+                        str(watch_dir),
+                        "--gps-from",
+                        str(old_dir),
+                        "--out",
+                        str(root / "forced_out"),
+                        "--force-time-mismatch",
+                    ]
+                )
+            self.assertEqual(5, json.loads(buf_force.getvalue())["point_count"])
+
 
 if __name__ == "__main__":
     unittest.main()

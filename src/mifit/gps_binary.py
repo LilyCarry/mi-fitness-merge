@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Carry
 """Sport GPS binary (fileType = 2) parser and encoder.
 
 Implements classic v1/v2/v3 fixed-stride tracks and v4 TGC header reading,

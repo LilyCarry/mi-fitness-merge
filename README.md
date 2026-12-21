@@ -2,7 +2,7 @@
 
 [![Tests](https://github.com/LilyCarry/mi-fitness-merge/actions/workflows/test.yml/badge.svg)](https://github.com/LilyCarry/mi-fitness-merge/actions/workflows/test.yml)
 
-**Xiaomi Mi Fitness (小米运动健康) workout editor, segment merger, and GPS / FDS uploader for CN cloud (`https://hlth.io.mi.com`).**
+**Unofficial workout editor, segment merger, and GPS / FDS uploader for Xiaomi Mi Fitness CN cloud (`https://hlth.io.mi.com`).**
 
 用于拉取、检查、合并、补传及新增小米运动健康（中国区 `hlth.io.mi.com`）运动记录与 GPS 轨迹的命令行工具包。覆盖完整扫码登录、`MiCloudSigner` 请求签名（RC4 drop-1024 + SHA1）、FDS 预签名上传/下载、AES-128-CBC 加解密以及 `gps.bin` / `record.bin` 二进制编解码。
 
@@ -30,6 +30,8 @@
 | 单独清空已上传的 FDS GPS 对象（写入 0 字节密文） | `clear-gps` | 已实测通过并完成云端回读校验（0 字节） |
 | 新增/回写完整运动记录（`record.bin` + `gps.bin` + 概要） | `upload` (`POST /app/v1/data/up_sport_records`) | 已实测通过（App 列表、地图、心率/配速/步频曲线与概要均正常渲染） |
 | 手机 App 产出的 `record.bin` v8 | `record_binary.py` | 暂不支持（仅手表 v5 等已收录布局支持无损解析） |
+
+> 注：以上“已实测”结论仅代表 `2026-12` 在中国区网关 `https://hlth.io.mi.com` 单次观察结果，不构成对未来版本、其他地区或全部设备的兼容性保证。
 
 HTTP / JSON / 二进制线协议说明见 [docs/UPLOAD_PROTOCOL.md](docs/UPLOAD_PROTOCOL.md)。
 
@@ -65,8 +67,9 @@ python -m pip install -e .
 mifit login --timeout 240
 ```
 
-- 会在 `data/login_qr.png` 生成登录二维码（同时打印 `Login URL`），请使用小米手机「设置 -> 小米账号」右上角扫一扫，或米家 / 小米商城 App 扫码确认。
-- 登录态保存在 `data/session.json`（已被 `.gitignore` 忽略，请勿提交或外发）。
+- 会在 `data/login_qr.png` 生成登录二维码，请使用小米手机「设置 -> 小米账号」右上角扫一扫，或米家 / 小米商城 App 扫码确认。
+- 登录完成后自动删除临时二维码文件 `data/login_qr.png`（如需保留可加 `--keep-qr`）；默认不打印完整 `login_url`（如需查看可加 `--show-url`）。
+- 登录态保存在 `data/session.json`（POSIX 下自动设为 `0600` 权限，且默认**不落盘**账号级高权限 `pass_token`；如确实需要保存请显式传 `--save-pass-token`）。
 - 轮询诊断仅输出 HTTP 状态码、`code`、JSON 字段名和 Cookie 名称，不打印任何凭据值。
 
 ### 2. 查询运动列表（只读）
@@ -108,7 +111,7 @@ mifit merge data/segments/<seg1> data/segments/<seg2> --out data/merged
 # 2) dry-run 预览（默认不发写请求）
 mifit upload data/merged
 
-# 3) 确认无误后执行（先上传 FDS，再调用 up_sport_records）
+# 3) 确认无误后执行（先上传 FDS，再调用 up_sport_records；若目标记录已存在需显式加 --allow-overwrite，跳过交互确认加 --yes）
 mifit upload data/merged --execute
 ```
 
@@ -121,13 +124,13 @@ mifit upload data/merged --execute
 当蓝牙断连导致同时产生两条记录（手表一条完整指标但缺 `gps.bin`，手机一条带完整 `gps.bin`）时，不要把两段距离/时长相加，而是只将手机的 `gps.bin` 重打头部时间戳贴合到手表记录：
 
 ```bash
-# 1) 本地生成并字节级校验补丁（不修改原目录）
+# 1) 本地生成并字节级校验补丁（不修改原目录；默认校验源 GPS 与目标手表时间窗重叠，否则拒绝并提示 --force-time-mismatch）
 mifit patch-gps data/segments/<watch_dir> --gps-from data/segments/<phone_dir> --out data/patched_gps
 
 # 2) dry-run 预览
 mifit upload data/patched_gps --gps-only
 
-# 3) 确认目标 sid / time / suffix / 字节数无误后执行上传
+# 3) 确认目标 sid / time / suffix / 字节数无误后执行上传（若云端已有非空 GPS 需显式加 --allow-overwrite，跳过交互确认加 --yes）
 mifit upload data/patched_gps --gps-only --execute
 ```
 
@@ -141,7 +144,7 @@ mifit upload data/patched_gps --gps-only --execute
 # dry-run 预览
 mifit clear-gps data/patched_gps
 
-# 确认无误后执行
+# 确认无误后执行（交互输入 yes 确认，或显式加 --yes）
 mifit clear-gps data/patched_gps --execute
 ```
 
@@ -200,30 +203,34 @@ PYTHONPATH=src python -m unittest discover -s tests -v
    - 写操作存在**数据被覆盖、统计异常、多端同步冲突、接口拒收、账号触发风控、健康数据同步受限乃至账号封禁**等风险。
    - 即使本工具默认启用 dry-run 且不自动删除记录，任何云端写入均具有潜在不可逆影响；请务必先做好本地备份、优先使用隔离时间戳验证，并自行承担操作后果。
 
-4. **严禁滥用与禁止用途**
-   本项目仅限用于**本人真实运动数据的备份、故障排查（如蓝牙断连补轨迹/合并分段）及个人技术学习研究**。严禁将本项目用于以下任何用途：
+4. **使用策略与严禁滥用（非许可附加限制）**
+   > 说明：本条为本项目维护者的使用倡导、不予支持边界与免责说明，**不对 [LICENSE](LICENSE)（Apache License 2.0 Section 2）授予的开源许可构成任何附加限制**。
+
+   本项目设计初衷仅限用于**本人真实运动数据的备份、故障排查（如蓝牙断连补轨迹/合并分段）及个人技术学习研究**。维护者明确反对且不支持将本项目用于以下用途：
    - 刷步数、批量伪造运动记录或排行榜数据；
    - 校园体测、体育打卡、企业/活动里程挑战等任何形式的作弊行为；
    - 保险理赔、商业权益兑换或任何欺诈行为；
    - 高频请求、接口压测、并发抓取、批量操作或任何影响服务端正常运行的滥用行为；
+   - 剥离/洗白服务端反作弊标记（`cheat_info`）；
    - 未经明确授权访问、修改或删除他人账号数据。
 
-5. **安全与本地操作约定**
-   - **严禁提交或外发凭据**：`data/`、`session*.json`、`*.png`、`*.token`、`tools/`、`refs/` 均已在 `.gitignore` 中排除。
-   - **默认 dry-run**：`upload` 与 `clear-gps` 子命令必须显式传入 `--execute` 才会发送写请求。
+5. **敏感个人信息与凭据安全（PIPL / GDPR 提示）**
+   - `data/session.json`、`data/login_qr.png` 含认证凭据；其中 **`passToken` 等同于整个小米账号的控制权**（不仅限于运动健康数据），默认不落盘，严禁交给任何第三方网站、脚本或代跑服务。
+   - `data/segments/`、`data/merged/`、`data/patched_gps/` 含**逐秒心率与精确 GPS 行踪轨迹**，在中国《个人信息保护法》（PIPL 第 28 条）与 EU GDPR（第 9 条）下均属**敏感个人信息**；在 GitHub Issue 或公开渠道求助时切勿粘贴或上传。
+   - **默认 dry-run 与防误覆写**：`upload` 与 `clear-gps` 必须显式传 `--execute` 并完成交互确认（或 `--yes`）才会写入云端；存在既有记录或非空 GPS 时默认中止，须显式传 `--allow-overwrite`。
    - **不自动删除记录**：本工具不提供自动删除云端运动记录的 CLI 命令；如需清理重复或测试条目，请在确认无误后于 App 内自行处理。
 
-6. **责任完全豁免（No Warranty / Limitation of Liability）**
-   本软件按“现状（AS IS）”提供，不附带任何明示或默示担保（包括但不限于适销性、特定用途适用性及不侵权担保）。**因使用、误用、滥用、违规操作或二次修改本项目所造成的一切直接、间接、附带或衍生后果**——包括但不限于数据丢失或损坏、账号异常或封禁、平台处罚、学校/雇主/组织追责以及任何民事或行政法律纠纷——**均由使用者本人独立承担全部责任，本项目作者及所有贡献者概不承担任何责任。**
+6. **责任限制与可分割性（No Warranty / Limitation of Liability / Severability）**
+   **在适用法律允许的最大范围内**，本软件按“现状（AS IS）”提供，不附带任何明示或默示担保（包括但不限于适销性、特定用途适用性及不侵权担保）。**因使用、误用、滥用、违规操作、第三方商业二次封装或修改本项目所造成的一切直接、间接、附带或衍生后果**——包括但不限于数据丢失或损坏、账号异常或封禁、平台处罚、学校/雇主/组织追责以及任何民事或行政法律纠纷——**均由使用者或对应再分发方独立承担全部责任，本项目作者及所有贡献者概不承担任何责任。** 若上述任一条款依据适用强行法（如不得免除的人身损害或故意/重大过失责任）被认定为无效或不可执行，该条款应在最小必要范围内缩减解释，其余条款仍保持完全有效（**可分割性**）。
 
-   > **EN:** THIS SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND. ALL ENDPOINTS AND BINARY FORMATS ARE UNOFFICIAL AND MAY CHANGE OR BREAK AT ANY TIME WITHOUT NOTICE. THE AUTHORS AND CONTRIBUTORS SHALL NOT BE LIABLE FOR ANY DATA LOSS, ACCOUNT SUSPENSION, PLATFORM ENFORCEMENT, ABUSE, OR ANY OTHER DIRECT OR INDIRECT DAMAGES ARISING FROM THE USE OR MISUSE OF THIS PROJECT.
+   > **EN:** TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THIS SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND. ALL ENDPOINTS AND BINARY FORMATS ARE UNOFFICIAL AND MAY CHANGE OR BREAK AT ANY TIME WITHOUT NOTICE. THE AUTHORS AND CONTRIBUTORS SHALL NOT BE LIABLE FOR ANY DATA LOSS, ACCOUNT SUSPENSION, PLATFORM ENFORCEMENT, ABUSE, THIRD-PARTY REPACKAGING, OR ANY OTHER DIRECT OR INDIRECT DAMAGES ARISING FROM THE USE OR MISUSE OF THIS PROJECT. IF ANY PROVISION IS HELD INVALID UNDER MANDATORY LAW, THE REMAINING PROVISIONS SHALL REMAIN IN FULL FORCE AND EFFECT.
 
-7. **合规与联系**
-   若任何权利人或平台方认为本仓库内容存在合规、隐私或侵权问题，请通过 GitHub Issues 联系维护者，核实后将及时配合处理或下线。
+7. **合规与安全联系**
+   详见 [SECURITY.md](SECURITY.md)。如涉及安全漏洞、隐私或权利人通知，请优先通过 GitHub **Security Advisories / Private Vulnerability Reporting** 私密联系维护者；非敏感合规反馈可通过 GitHub Issues 提交。
 
-## 参考项目
+## 参考项目与第三方声明
 
-协议设计与部分测试向量参考了以下 MIT 开源项目（其原始版权与许可归各自作者所有）：
+完整上游版权与 MIT 许可全文见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)：
 
 - [ilyasaftr/better-mi-fitness-sync](https://github.com/ilyasaftr/better-mi-fitness-sync)
 - [Mori-17/huami-health-bridge](https://github.com/Mori-17/huami-health-bridge)
@@ -231,4 +238,4 @@ PYTHONPATH=src python -m unittest discover -s tests -v
 
 ## License
 
-本项目采用 **Apache License 2.0** 开源许可（完整条款见 [LICENSE](LICENSE)）。该协议明确包含**不授予商标许可**、**无任何担保（Section 7）**及**责任限制（Section 8）**条款，并与所参考的 MIT 开源项目兼容。
+本项目采用 **Apache License 2.0** 开源许可（完整条款见 [LICENSE](LICENSE)）。该协议包含**不授予商标许可（Section 6）**、**无任何担保（Section 7）**、**责任限制（Section 8）**及**下游附加担保责任隔离（Section 9）**条款，并与所参考的 MIT 开源项目兼容。
