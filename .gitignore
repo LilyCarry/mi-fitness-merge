@@ -1,0 +1,14 @@
+tools/
+refs/
+data/
+session*.json
+*.token
+*.png
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+.venv/
